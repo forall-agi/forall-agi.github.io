@@ -1,0 +1,46 @@
+# The workflow of a GitHub page that shows a community run with scripts/run.ts and FORALL_SITE_DIR, copied into the
+# page's repository as .github/workflows/pull.yml (Settings → Pages → Source: GitHub Actions). Every 10 minutes it
+# downloads the site from the machine with a read-only key and publishes it with GitHub's own token, so that no key to
+# the page is ever kept on the machine. On the machine, the key's public half is locked to sending the site
+# (~/.ssh/authorized_keys):
+#   restrict,command="tar -C <FORALL_SITE_DIR> --exclude=.git -czf - ." ssh-ed25519 AAAA... page pull
+# Its private half, the machine's address, SSH port and host key (ssh-keyscan -p <port> <address>) are the repository's
+# secrets MACHINE_KEY, MACHINE_HOST, MACHINE_PORT and MACHINE_KNOWN_HOSTS.
+name: Pull the site
+on:
+  schedule:
+    - cron: "7,17,27,37,47,57 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Download the site from the machine, read-only
+        env:
+          KEY: ${{ secrets.MACHINE_KEY }}
+          HOST: ${{ secrets.MACHINE_HOST }}
+          PORT: ${{ secrets.MACHINE_PORT }}
+          KNOWN: ${{ secrets.MACHINE_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          printf '%s\n' "$KEY" > key
+          printf '%s\n' "$KNOWN" > known_hosts
+          mkdir site
+          ssh -i key -p "$PORT" -o IdentitiesOnly=yes -o UserKnownHostsFile=known_hosts -o StrictHostKeyChecking=yes "root@$HOST" | tar -C site -xzf -
+          rm key
+          test -f site/index.html
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v5
